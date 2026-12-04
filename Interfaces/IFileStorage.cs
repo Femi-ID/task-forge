@@ -10,5 +10,6 @@ namespace api.Interfaces
         Task SaveAsync(string key, Stream content, string contentType, CancellationToken ct);
         Task<Uri> GetPresignedDownloadURLAsync(string key, string originalFilename, TimeSpan validFor, CancellationToken ct);
         Task DeleteAsync(string key, CancellationToken ct);
+        Task<List<(string Key, DateTime LastModified)>> ListAllKeysAsync(string prefix, CancellationToken ct);
     }
 }

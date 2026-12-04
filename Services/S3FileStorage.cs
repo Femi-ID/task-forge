@@ -56,5 +56,29 @@ namespace api.Services
         {
             await s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = bucket, Key = key }, ct);
         }
+
+        public async Task<List<(string Key, DateTime LastModified)>> ListAllKeysAsync(string prefix, CancellationToken ct)
+        {
+            var results = new List<(string, DateTime)>();
+            string? continuationToken = null;
+
+            // S3 pagination: each ListObjectsV2 call returns up to 1000 keys. If the bucket has more than that,
+            // we loop with the ContinuationToken from the previous response. For TaskForge's scale this will almost
+            // always be one call — but the loop is the right shape so it keeps working at any bucket size.
+            do
+            {
+                var request = new ListObjectsV2Request
+                {
+                    BucketName = bucket,
+                    Prefix = prefix, // scope to e.g. "workspaces/" — avoids listing anything else
+                    ContinuationToken = continuationToken
+                };
+                var response = await s3.ListObjectsV2Async(request, ct);
+                results.AddRange(response.S3Objects.Select(o => (o.Key, o.LastModified ?? DateTime.MinValue)));
+                continuationToken = response.IsTruncated == true ? response.NextContinuationToken : null;
+            } while (continuationToken is not null);
+
+            return results;
+        }
     }
 }
