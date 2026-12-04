@@ -3,9 +3,13 @@ using System.Text.Json.Serialization;
 using Amazon.S3;
 using api;
 using api.Data;
+using api.Helpers;
 using api.Interfaces;
+using api.Jobs;
 using api.Models;
 using api.Services;
+using Hangfire;
+using Hangfire.SqlServer;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -107,6 +111,26 @@ builder.Services.AddSingleton<IAmazonS3>(sp =>
     };
     return new AmazonS3Client(cfg["Storage:AccessKey"], cfg["Storage:SecretKey"], s3Config);
 });
+// builder.Services.AddHangfire(config => config
+//     .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+//     .UseSimpleAssemblyNameTypeSerializer()
+//     .UseRecommendedSerializerSettings()
+//     .UseSqlServerStorage(builder.Configuration.GetConnectionString("DefaultConnection"), new SqlServerStorageOptions
+//     {
+//         // Poll interval: how often each worker checks the DB for new jobs. Lower = faster job pickup,
+//         // higher = less database load. 15 seconds is a sensible default for non-urgent background work.
+//         QueuePollInterval = TimeSpan.FromSeconds(15),
+//         // Use the newer Hangfire schema format — keeps the tables cleaner and smaller.
+//         PrepareSchemaIfNecessary = true,
+//         UseRecommendedIsolationLevel = true
+//     }));
+
+// // This is the actual background worker. Without this line, jobs would be enqueued but never run.
+// builder.Services.AddHangfireServer(options =>
+// {
+//     // Number of worker threads. Equal to processor count is the default
+//     options.WorkerCount = Environment.ProcessorCount;
+// });
 
 
 // register the services
@@ -126,11 +150,36 @@ builder.Services.AddScoped<ITaskLabelService, TaskLabelService>();
 builder.Services.AddScoped<IActivityLogService, ActivityLogService>();
 builder.Services.AddScoped<IFileStorage, S3FileStorage>();
 builder.Services.AddScoped<IAttachmentService, AttachmentService>();
+builder.Services.AddScoped<IOrphanedBlobSweepJob, OrphanedBlobSweepJob>();
 
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o =>
 {
     o.MultipartBodyLengthLimit = GlobalConstants.StorageLimits.MaxFileSizeBytes;
 });
+
+builder.Services.AddHangfire(config => config
+    .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+    .UseSimpleAssemblyNameTypeSerializer()
+    .UseRecommendedSerializerSettings()
+    .UseSqlServerStorage(builder.Configuration.GetConnectionString("DefaultConnection"), new SqlServerStorageOptions
+    {
+        // Poll interval: how often each worker checks the DB for new jobs. Lower = faster job pickup,
+        // higher = less database load. 15 seconds is a sensible default for non-urgent background work.
+        QueuePollInterval = TimeSpan.FromSeconds(15),
+        // Use the newer Hangfire schema format — keeps the tables cleaner and smaller.
+        PrepareSchemaIfNecessary = true,
+        UseRecommendedIsolationLevel = true
+    }));
+
+// This is the actual background worker. Without this line, jobs would be enqueued but never run.
+builder.Services.AddHangfireServer(options =>
+{
+    // Number of worker threads. Equal to processor count is the default, override only if you
+    // specifically know your jobs are IO-bound and could use more parallelism.
+    options.WorkerCount = Environment.ProcessorCount;
+});
+
+
 
 var app = builder.Build();
 
@@ -145,6 +194,37 @@ app.UseHttpsRedirection();
 
 app.UseAuthentication();   // must come BEFORE UseAuthorization
 app.UseAuthorization();
+app.UseHangfireDashboard("/hangfire", new DashboardOptions
+{
+    // Restrict dashboard access to admins only in production. In dev you can leave this off,
+    // but you absolutely do not want this exposed publicly in prod — it shows every job's data,
+    // including parameters that might contain user info.
+    // Authorization = [new HangFireDashboardAuthFilter()]
+    Authorization = []
+});
+
+using (var scope = app.Services.CreateScope())
+{
+    var recurring = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
+
+    // Hangfire uses standard cron expressions. "0 */1 * * *" = top of every hour.
+    recurring.AddOrUpdate<IOrphanedBlobSweepJob>(
+        "orphaned-blob-sweep",
+        job => job.RunAsync(CancellationToken.None),
+        "0 */1 * * *");
+
+    // Daily at 2am for overdue notifications and invite cleanup
+    // recurring.AddOrUpdate<IOverdueTaskNotificationJob>(
+    //     "overdue-task-notifications",
+    //     job => job.RunAsync(CancellationToken.None),
+    //     Cron.Daily(2));
+
+    // recurring.AddOrUpdate<IInviteExpiryCleanupJob>(
+    //     "invite-expiry-cleanup",
+    //     job => job.RunAsync(CancellationToken.None),
+    //     Cron.Daily(3));
+}
+
 
 app.MapControllers();
 app.Run();
