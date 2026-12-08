@@ -228,3 +228,6 @@ using (var scope = app.Services.CreateScope())
 
 app.MapControllers();
 app.Run();
+
+// Exposed to the test assembly so WebApplicationFactory<Program> can bootstrap the host.
+public partial class Program { }

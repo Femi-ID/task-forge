@@ -177,6 +177,11 @@ namespace api.Services
 
         public async Task<Result<bool>> DeleteAsync(Guid workspaceId, Guid attachmentId, Guid userId, CancellationToken ct)
         {
+            // Membership gate FIRST — non-members must not distinguish real attachment IDs from fake ones
+            // (returning Forbidden for a real row but NotFound for a bogus one is an existence oracle).
+            var isMember = await workspaceAuth.IsWorkspaceMemberAsync(workspaceId, userId);
+            if (!isMember) return Result<bool>.Failure("Attachment not found", ResultError.NotFound);
+
             var attachment = await context.Attachments
                 .FirstOrDefaultAsync(a => a.Id == attachmentId && a.WorkspaceId == workspaceId, ct);
             if (attachment is null) return Result<bool>.Failure("Attachment not found", ResultError.NotFound);

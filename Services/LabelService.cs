@@ -86,7 +86,7 @@ namespace api.Services
         public async Task<Result<LabelResponseDto>> UpdateLabelAsync(UpdateLabelDto dto, Guid workspaceId, Guid labelId, Guid userId)
         {
             var isAdmin = await workspaceAuth.IsWorkspaceAdminMemberAsync(workspaceId, userId);
-            if (!isAdmin) return Result<LabelResponseDto>.Failure("Only workspace admins can delete labels.", ResultError.Forbidden);
+            if (!isAdmin) return Result<LabelResponseDto>.Failure("Only workspace admins can update labels.", ResultError.Forbidden);
 
             var label = await context.Labels.FirstOrDefaultAsync(l => l.Id == labelId && l.WorkspaceId == workspaceId);
             if (label is null) return Result<LabelResponseDto>.Failure("Label not found", ResultError.NotFound);
