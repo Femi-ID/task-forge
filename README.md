@@ -8,20 +8,25 @@ Built as a portfolio project to demonstrate mid-senior-level backend engineering
 
 ## Table of contents
 
-- [Features](#features)
-- [Tech stack](#tech-stack)
-- [Architecture overview](#architecture-overview)
-- [Entity relationship diagram](#entity-relationship-diagram)
-- [Prerequisites](#prerequisites)
-- [Local setup](#local-setup)
-- [Configuration](#configuration)
-- [Running the app](#running-the-app)
-- [API overview](#api-overview)
-- [User flows](#user-flows)
-- [Testing](#testing)
-- [Project structure](#project-structure)
-- [Deployment](#deployment)
-- [License](#license)
+- [TaskForge API](#taskforge-api)
+  - [Table of contents](#table-of-contents)
+  - [Features](#features)
+  - [Tech stack](#tech-stack)
+  - [Architecture overview](#architecture-overview)
+  - [Entity relationship diagram](#entity-relationship-diagram)
+  - [Prerequisites](#prerequisites)
+  - [Local setup](#local-setup)
+  - [Configuration](#configuration)
+  - [Running the app](#running-the-app)
+    - [Services (Docker Compose)](#services-docker-compose)
+    - [API](#api)
+    - [Hangfire worker](#hangfire-worker)
+  - [API overview](#api-overview)
+  - [User flows](#user-flows)
+  - [Testing](#testing)
+  - [Project structure](#project-structure)
+  - [Deployment](#deployment)
+  - [License](#license)
 
 ---
 
@@ -91,7 +96,7 @@ Built as a portfolio project to demonstrate mid-senior-level backend engineering
 | Object storage | SeaweedFS (dev) / S3-compatible (prod); AWSSDK.S3 client |
 | Background jobs | Hangfire + `Hangfire.SqlServer` |
 | API docs | Scalar (OpenAPI 3.1) |
-| Testing | xUnit, Moq, FluentAssertions, Testcontainers.MsSql |
+| Testing | xUnit, Moq, FluentAssertions, EF SQLite in-memory (unit tier), `WebApplicationFactory<Program>` + local SQL Express (integration tier), `coverlet.collector` for Cobertura coverage |
 | Local orchestration | Docker Compose |
 
 ---
@@ -180,7 +185,7 @@ cd api
 dotnet ef database update
 
 # 5. Run the API
-dotnet run
+dotnet watch run
 ```
 
 The API will be available at `http://localhost:5266`. The Scalar API explorer is at `http://localhost:5266/scalar/v1`. The Hangfire dashboard is at `http://localhost:5266/hangfire` (requires an authenticated admin user).
@@ -271,15 +276,26 @@ Full schemas: open `/scalar/v1` in a browser.
 ## Testing
 
 ```bash
-dotnet test
+# From api/ — full suite (both tiers).
+dotnet test TaskForge.slnx
+
+# With Cobertura code coverage.
+dotnet test TaskForge.slnx --collect:"XPlat Code Coverage" --results-directory ../api.Tests/TestResults
 ```
 
-The test project (`api.Tests/`) is split into two tiers:
+The test project ([api.Tests/](../api.Tests/)) is split into two tiers, 19 files total:
 
-- **`Services/`** — unit tests against service classes with `Moq`-ed dependencies (`IWorkspaceAuthorization`, `IFileStorage`, `IActivityLogService`) and in-memory `AppDbContext`. Fast; no external dependencies.
-- **`Integration/`** — full HTTP pipeline via `WebApplicationFactory<Program>`. Backed by Testcontainers running real SQL Server in Docker, mocked `IFileStorage`, Hangfire.InMemory. Requires Docker.
+- **`Services/`** — service-layer unit tests. Each service runs against a real `AppDbContext` backed by **SQLite in-memory** (connection held open for the test's lifetime so setup inserts are visible), with every other dependency (`IWorkspaceAuthorization`, `IFileStorage`, `IActivityLogService`, `ITokenService`) mocked via Moq. Covers cross-workspace boundaries, named edge cases, and each service's failure branches. Fast; no external dependencies.
+- **`Integration/`** — full HTTP pipeline via `WebApplicationFactory<Program>`. Boots the whole ASP.NET Core host against a throwaway `TaskForgeTest_<guid>` database on local SQL Express (created on run, dropped on teardown). `IFileStorage` is swapped for an in-memory `FakeFileStorage`; Hangfire is left running against the same test DB (its `HangFire.*` schema doesn't clash with EF tables). Requires SQL Server at `localhost\SQLEXPRESS` with integrated auth — no Docker needed.
 
-Target coverage: ≥ 70% on the service layer. Representative integration tests cover each controller's happy path plus cross-workspace authorization boundaries.
+### Current status
+
+- **121 tests** total — 120 passing, 1 skipped (one SQLite-specific unique-index race assertion, pinned until `DbUpdateExceptionExtensions.IsUniqueConstraintViolation()` also recognises `SqliteException`).
+- **88.5% line coverage** on the `api` project — exceeds the 70% target. Every service above 70% line coverage; `TokenService`, `TaskLabelService`, `LabelController`, `TaskLabelController`, `MyInvitesController` at 100%.
+- Each controller's happy path is exercised end-to-end. Cross-workspace authorization boundaries get both a service-tier test and an HTTP-tier `CrossWorkspaceAuthTests` counterpart.
+- Two production bugs the suite surfaced were fixed inline — a copy-paste error in `LabelService.UpdateLabelAsync`'s Forbidden message, and an existence-oracle in `AttachmentService.DeleteAsync` where non-members could distinguish real from bogus attachment IDs by response code.
+
+See [api.Tests/README.md](../api.Tests/README.md) for the file-by-file breakdown, coverage table, and the list of bugs the suite surfaced (two fixed, eight flagged for a follow-up pass).
 
 ---
 
