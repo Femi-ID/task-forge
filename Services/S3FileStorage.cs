@@ -24,16 +24,16 @@ namespace api.Services
                 Key = key,
                 InputStream = content,
                 ContentType = contentType,
-                DisablePayloadSigning = true // required for MinIO over plain HTTP; harmless on real S3 over HTTPS
             };
             await s3.PutObjectAsync(request, ct);
         }
 
-        public Task<Uri> GetPresignedDownloadURLAsync(string key, string originalFileName, TimeSpan validFor, CancellationToken ct)
+        public Task<Uri> GetPresignedDownloadURLAsync(string key, string originalFileName, TimeSpan validFor, CancellationToken ct, bool inline = false)
         {
             // GetPreSignedURL is synchronous in the SDK — no network call is made. It's pure cryptography:
             // it builds a URL with a signature derived from our AccessKey/SecretKey, embedded as query params.
             // The storage server checks that signature when the URL is actually used; it never phones home to us.
+            var disposition = inline ? "inline" : "attachment";
             var request = new GetPreSignedUrlRequest
             {
                 BucketName = bucket,
@@ -41,11 +41,10 @@ namespace api.Services
                 Expires = DateTime.UtcNow.Add(validFor),
                 Verb = HttpVerb.GET,
                 // ResponseHeaderOverrides lets us dictate response headers for THIS one signed URL.
-                // We override Content-Disposition so the browser saves the file with its original name,
-                // not the opaque storage key — a user-friendly touch that costs nothing.
+                // Set inline to render in-page (logos, previews); default attachment triggers a download with the original name.
                 ResponseHeaderOverrides = new ResponseHeaderOverrides
                 {
-                    ContentDisposition = $"attachment; filename=\"{Uri.EscapeDataString(originalFileName)}\""
+                    ContentDisposition = $"{disposition}; filename=\"{Uri.EscapeDataString(originalFileName)}\""
                 }
             };
 

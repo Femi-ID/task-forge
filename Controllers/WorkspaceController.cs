@@ -70,7 +70,7 @@ namespace api.Controllers
         {
             var result = await workspaceService.GetWorkspaceLogoUrlAsync(workspaceId, CurrentUserId, ct);
             if (!result.Succeeded) return HandleResult(result);
-            return Redirect(result.Data!.ToString());
+            return Ok(new { url = result.Data!.ToString() });
         }
 
         [HttpPost("{workspaceId:Guid}/logo")]
