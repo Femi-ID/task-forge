@@ -1,4 +1,51 @@
 services:
+  api:
+    build: .
+    container_name: taskforge-api
+    ports:
+      - "5266:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      # Note: in connection strings, __ (double underscore) replaces : for nested keys.
+      # ConnectionStrings:DefaultConnection becomes ConnectionStrings__DefaultConnection.
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=TaskForgeDB;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=true;Encrypt=false"
+      Storage__Endpoint: "http://seaweedfs:8333"
+      Storage__AccessKey: ${STORAGE_ACCESS_KEY}
+      Storage__SecretKey: ${STORAGE_SECRET_KEY}
+      Storage__BucketName: ${STORAGE_BUCKET}
+      Storage__Region: us-east-1
+      JWT__SigningKey: ${JWT_SIGNING_KEY}
+      JWT__Issuer: "http://localhost:5266"
+      JWT__Audience: "http://localhost:5266"
+      JWT__AccessTokenMinutes: 1440   # dev-friendly 24h token
+    depends_on:
+      sqlserver:
+        condition: service_healthy    # wait for DB to accept connections, not just start
+      seaweedfs:
+        condition: service_started
+    restart: unless-stopped
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: taskforge-db
+    ports:
+      - "1433:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
+      MSSQL_PID: "Developer"          # free tier, fine for dev
+    volumes:
+      - mssql-data:/var/opt/mssql
+    healthcheck:
+      # The SQL Server image ships with sqlcmd under /opt/mssql-tools18/ in 2022+ images.
+      # -C trusts the self-signed cert; -N encrypts in transit. Both needed in 2022.
+      # test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P '${SA_PASSWORD}' -Q 'SELECT 1' -C -N || exit 1"]
+      test: ["CMD-SHELL", "pidof sqlservr || exit 1"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
   seaweedfs:
     image: chrislusf/seaweedfs:latest
     container_name: taskforge-s3
@@ -12,6 +59,7 @@ services:
       - ./seaweedfs-config:/config:ro
 
 volumes:
+  mssql-data:
   seaweedfs-data:
 
 

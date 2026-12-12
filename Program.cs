@@ -16,8 +16,23 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Scalar.AspNetCore;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Host.UseSerilog((context, config) =>
+{
+    config.MinimumLevel.Information()
+        .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}");
+
+    // Add Seq only if you're hosting one; otherwise console logs are captured by Railway anyway.
+    var seqUrl = context.Configuration["Seq:Url"];
+    if (!string.IsNullOrEmpty(seqUrl))
+        config.WriteTo.Seq(seqUrl);
+});
+
+
+
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -179,6 +194,8 @@ builder.Services.AddHangfireServer(options =>
     options.WorkerCount = Environment.ProcessorCount;
 });
 
+builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("database");
+
 
 
 var app = builder.Build();
@@ -191,6 +208,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseSerilogRequestLogging(); // before app.UseAuthentication()
 
 app.UseAuthentication();   // must come BEFORE UseAuthorization
 app.UseAuthorization();
@@ -202,9 +220,14 @@ app.UseHangfireDashboard("/hangfire", new DashboardOptions
     // Authorization = [new HangFireDashboardAuthFilter()]
     Authorization = []
 });
+app.MapHealthChecks("/health").AllowAnonymous();
 
 using (var scope = app.Services.CreateScope())
 {
+    // Create the database and apply any pending migrations before anything (Hangfire included)
+    // touches it. Makes the containerized app self-sufficient — no out-of-band `dotnet ef` step.
+    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+
     var recurring = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
 
     // Hangfire uses standard cron expressions. "0 */1 * * *" = top of every hour.
