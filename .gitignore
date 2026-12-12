@@ -482,3 +482,4 @@ $RECYCLE.BIN/
 *.swp
 CLAUDE.md
 test-suite-for-taskforge.md
+appsettings.Development.json
