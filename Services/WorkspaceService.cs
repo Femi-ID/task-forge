@@ -282,7 +282,8 @@ namespace api.Services
                 workspace.LogoStorageKey,
                 workspace.OriginalFileName!,
                 TimeSpan.FromMinutes(GlobalConstants.StorageLimits.PreSignedURLValidMinutes),
-                ct);
+                ct,
+                inline: true);
 
             return Result<Uri>.Success(url);
         }
@@ -347,7 +348,8 @@ namespace api.Services
                 storageKey,
                 file.FileName,
                 TimeSpan.FromMinutes(GlobalConstants.StorageLimits.PreSignedURLValidMinutes),
-                ct);
+                ct,
+                inline: true);
             return Result<string>.Success(url.ToString());
 
             // SetLogoAsync writes to an identifiable key like "workspaces/{id}/logo" — same key every time, 
